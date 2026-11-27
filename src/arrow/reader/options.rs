@@ -19,26 +19,19 @@ use parquet::arrow::arrow_reader::ArrowReaderOptions;
 use parquet::file::metadata::{PageIndexPolicy, ParquetMetaDataReader};
 
 /// Default gap between byte ranges below which they are coalesced into a
-/// single request in the upstream async reader.
+/// single request.
 const DEFAULT_RANGE_COALESCE_BYTES: u64 = 1024 * 1024;
-
-/// Default maximum number of coalesced byte ranges fetched concurrently in the
-/// upstream async reader.
-const DEFAULT_RANGE_FETCH_CONCURRENCY: usize = 10;
 
 /// Default number of bytes to prefetch when parsing Parquet footer metadata.
 const DEFAULT_METADATA_SIZE_HINT: usize = 512 * 1024;
 
 /// Options for tuning Parquet file I/O.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ParquetReadOptions {
     /// Number of bytes to prefetch for parsing the Parquet metadata.
     pub(super) metadata_size_hint: Option<usize>,
     /// Gap threshold for merging nearby byte ranges into a single request.
     pub(super) range_coalesce_bytes: u64,
-    /// Maximum number of merged byte ranges to fetch concurrently.
-    pub(super) range_fetch_concurrency: usize,
     /// Policy for loading the Parquet column index.
     pub(super) column_index_policy: PageIndexPolicy,
     /// Policy for loading the Parquet offset index.
@@ -50,7 +43,6 @@ impl Default for ParquetReadOptions {
         Self {
             metadata_size_hint: Some(DEFAULT_METADATA_SIZE_HINT),
             range_coalesce_bytes: DEFAULT_RANGE_COALESCE_BYTES,
-            range_fetch_concurrency: DEFAULT_RANGE_FETCH_CONCURRENCY,
             column_index_policy: PageIndexPolicy::Skip,
             offset_index_policy: PageIndexPolicy::Skip,
         }

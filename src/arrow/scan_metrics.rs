@@ -17,7 +17,6 @@
 
 //! Scan metrics and I/O counting for Parquet data file reads.
 
-use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -40,20 +39,6 @@ impl CountingFileRead {
     }
 }
 
-impl Read for CountingFileRead {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let read = self.inner.read(buf)?;
-        self.bytes_read.fetch_add(read as u64, Ordering::Relaxed);
-        Ok(read)
-    }
-}
-
-impl Seek for CountingFileRead {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        self.inner.seek(pos)
-    }
-}
-
 impl FileRead for CountingFileRead {
     fn read_range(&self, range: Range<u64>) -> Result<Bytes> {
         debug_assert!(range.end >= range.start);
@@ -68,13 +53,6 @@ impl FileRead for CountingFileRead {
         self.bytes_read
             .fetch_add(bytes.len() as u64, Ordering::Relaxed);
         Ok(bytes)
-    }
-
-    fn try_clone(&self) -> std::io::Result<Box<dyn FileRead>> {
-        Ok(Box::new(Self::new(
-            self.inner.try_clone()?,
-            Arc::clone(&self.bytes_read),
-        )))
     }
 }
 

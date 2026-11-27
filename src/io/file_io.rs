@@ -228,14 +228,15 @@ impl FileIO {
     }
 }
 
-pub trait FileRead: io::Read + io::Seek + Send + Sync {
+/// Range-based read access to one opened file.
+///
+/// As in upstream iceberg-rust, a reader keeps no cursor: every read names
+/// its byte range, so all consumers of a file share one reader.
+pub trait FileRead: Send + Sync {
     /// Read bytes from the specified range
     fn read_range(&self, range: Range<u64>) -> Result<Bytes>;
     /// Read all bytes from the file
     fn read_all(&self) -> Result<Bytes>;
-    /// Clone this reader, similar to File::try_clone().
-    /// Mutations of one reader may affect all readers sharing the same underlying resource.
-    fn try_clone(&self) -> io::Result<Box<dyn FileRead>>;
 }
 
 impl FileRead for Box<dyn FileRead> {
@@ -244,9 +245,6 @@ impl FileRead for Box<dyn FileRead> {
     }
     fn read_all(&self) -> Result<Bytes> {
         self.as_ref().read_all()
-    }
-    fn try_clone(&self) -> io::Result<Box<dyn FileRead>> {
-        self.as_ref().try_clone()
     }
 }
 

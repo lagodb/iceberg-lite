@@ -101,24 +101,6 @@ impl FileRead for LocalFileRead {
         file.read_to_end(&mut buffer)?;
         Ok(Bytes::from(buffer))
     }
-
-    fn try_clone(&self) -> std::io::Result<Box<dyn FileRead>> {
-        Ok(Box::new(LocalFileRead {
-            file: self.file.try_clone()?,
-        }))
-    }
-}
-
-impl Read for LocalFileRead {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.file.read(buf)
-    }
-}
-
-impl Seek for LocalFileRead {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        self.file.seek(pos)
-    }
 }
 
 pub struct LocalFileWrite {

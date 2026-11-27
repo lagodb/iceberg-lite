@@ -1,6 +1,5 @@
 use std::any::Any;
 use std::collections::HashMap;
-use std::io::{Read, Seek, SeekFrom};
 use std::ops::Range;
 use std::sync::{Arc, RwLock};
 
@@ -73,10 +72,7 @@ impl Storage for MemoryStorage {
                 metadata: FileMetadata {
                     size: data.len() as u64,
                 },
-                reader: Box::new(MemoryFileRead {
-                    data: data.clone(),
-                    position: 0,
-                }),
+                reader: Box::new(MemoryFileRead { data: data.clone() }),
             })
         } else {
             Err(Error::new(
@@ -109,7 +105,6 @@ impl Storage for MemoryStorage {
 
 pub struct MemoryFileRead {
     data: Bytes,
-    position: usize,
 }
 
 impl FileRead for MemoryFileRead {
@@ -124,45 +119,6 @@ impl FileRead for MemoryFileRead {
 
     fn read_all(&self) -> Result<Bytes> {
         Ok(self.data.clone())
-    }
-
-    fn try_clone(&self) -> std::io::Result<Box<dyn FileRead>> {
-        Ok(Box::new(MemoryFileRead {
-            data: self.data.clone(),
-            position: self.position,
-        }))
-    }
-}
-
-impl Read for MemoryFileRead {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let remaining = self.data.len().saturating_sub(self.position);
-        if remaining == 0 {
-            return Ok(0);
-        }
-        let to_read = std::cmp::min(remaining, buf.len());
-        buf[..to_read]
-            .copy_from_slice(&self.data[self.position..self.position + to_read]);
-        self.position += to_read;
-        Ok(to_read)
-    }
-}
-
-impl Seek for MemoryFileRead {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        let new_pos = match pos {
-            SeekFrom::Start(offset) => offset as i64,
-            SeekFrom::End(offset) => self.data.len() as i64 + offset,
-            SeekFrom::Current(offset) => self.position as i64 + offset,
-        };
-        if new_pos < 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "seek to negative position",
-            ));
-        }
-        self.position = new_pos as usize;
-        Ok(self.position as u64)
     }
 }
 

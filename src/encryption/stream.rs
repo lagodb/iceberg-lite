@@ -17,7 +17,7 @@
 
 //! AGS1 stream encryption/decryption for Iceberg.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::Write;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -56,7 +56,6 @@ pub struct AesGcmFileRead {
     plain_stream_size: u64,
     num_blocks: u64,
     last_cipher_block_size: u32,
-    position: u64,
 }
 
 impl AesGcmFileRead {
@@ -104,7 +103,6 @@ impl AesGcmFileRead {
             plain_stream_size,
             num_blocks,
             last_cipher_block_size,
-            position: 0,
         })
     }
 
@@ -234,54 +232,6 @@ impl FileRead for AesGcmFileRead {
 
     fn read_all(&self) -> Result<Bytes> {
         self.read_range(0..self.plain_stream_size)
-    }
-
-    fn try_clone(&self) -> std::io::Result<Box<dyn FileRead>> {
-        Ok(Box::new(Self {
-            inner: self.inner.try_clone()?,
-            cipher: Arc::clone(&self.cipher),
-            aad_prefix: self.aad_prefix.clone(),
-            plain_stream_size: self.plain_stream_size,
-            num_blocks: self.num_blocks,
-            last_cipher_block_size: self.last_cipher_block_size,
-            position: self.position,
-        }))
-    }
-}
-
-impl Read for AesGcmFileRead {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        if buf.is_empty() || self.position >= self.plain_stream_size {
-            return Ok(0);
-        }
-
-        let end =
-            std::cmp::min(self.position + buf.len() as u64, self.plain_stream_size);
-        let content = self.read_range(self.position..end).map_err(to_io_error)?;
-        let len = content.len();
-        buf[..len].copy_from_slice(&content);
-        self.position += len as u64;
-        Ok(len)
-    }
-}
-
-impl Seek for AesGcmFileRead {
-    fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-        let new_pos = match pos {
-            SeekFrom::Start(offset) => offset as i128,
-            SeekFrom::End(offset) => self.plain_stream_size as i128 + offset as i128,
-            SeekFrom::Current(offset) => self.position as i128 + offset as i128,
-        };
-
-        if new_pos < 0 {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "seek to negative position",
-            ));
-        }
-
-        self.position = new_pos as u64;
-        Ok(self.position)
     }
 }
 
@@ -467,7 +417,6 @@ mod tests {
         let encrypted = encrypted.lock().unwrap().clone();
         let reader = Box::new(BytesFileRead {
             data: Bytes::from(encrypted.clone()),
-            position: 0,
         });
         let reader = AesGcmFileRead::new(
             reader,
@@ -502,7 +451,6 @@ mod tests {
 
     struct BytesFileRead {
         data: Bytes,
-        position: usize,
     }
 
     impl FileRead for BytesFileRead {
@@ -512,36 +460,6 @@ mod tests {
 
         fn read_all(&self) -> Result<Bytes> {
             Ok(self.data.clone())
-        }
-
-        fn try_clone(&self) -> std::io::Result<Box<dyn FileRead>> {
-            Ok(Box::new(Self {
-                data: self.data.clone(),
-                position: self.position,
-            }))
-        }
-    }
-
-    impl Read for BytesFileRead {
-        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-            let remaining = self.data.len().saturating_sub(self.position);
-            let len = remaining.min(buf.len());
-            buf[..len]
-                .copy_from_slice(&self.data[self.position..self.position + len]);
-            self.position += len;
-            Ok(len)
-        }
-    }
-
-    impl Seek for BytesFileRead {
-        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
-            let new_pos = match pos {
-                SeekFrom::Start(offset) => offset as i64,
-                SeekFrom::End(offset) => self.data.len() as i64 + offset,
-                SeekFrom::Current(offset) => self.position as i64 + offset,
-            };
-            self.position = new_pos as usize;
-            Ok(self.position as u64)
         }
     }
 }

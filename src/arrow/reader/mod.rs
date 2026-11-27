@@ -24,6 +24,7 @@ mod positional_deletes;
 mod predicate_plan;
 pub(super) mod predicate_visitor;
 mod projection;
+mod push_reader;
 mod read_projection;
 mod row_filter;
 mod row_lineage;
@@ -43,6 +44,7 @@ use predicate_visitor::{CollectFieldIdVisitor, PredicateConverter};
 use projection::{
     add_fallback_field_ids_to_arrow_schema, apply_name_mapping_to_arrow_schema,
 };
+pub(crate) use push_reader::ParquetPushReader;
 pub use selected_rows::SelectedRowsReadRequest;
 pub use shared_task_reader::SharedTaskArrowReader;
 
@@ -118,24 +120,10 @@ impl ArrowReaderBuilder {
 
     /// Sets the gap threshold for merging nearby byte ranges into a single request.
     ///
-    /// This is retained for API parity with the upstream async reader. The sync
-    /// Parquet `ChunkReader` path does not expose multi-range reads, so the
-    /// value is not applied by iceberg-lite's synchronous reader.
+    /// The synchronous reader fetches the merged ranges one after another, so
+    /// upstream's concurrent-fetch limit has no counterpart here.
     pub fn with_range_coalesce_bytes(mut self, range_coalesce_bytes: u64) -> Self {
         self.parquet_read_options.range_coalesce_bytes = range_coalesce_bytes;
-        self
-    }
-
-    /// Sets the maximum number of merged byte ranges to fetch concurrently.
-    ///
-    /// This is retained for API parity with the upstream async reader. The sync
-    /// Parquet `ChunkReader` path does not expose multi-range reads, so the
-    /// value is not applied by iceberg-lite's synchronous reader.
-    pub fn with_range_fetch_concurrency(
-        mut self,
-        range_fetch_concurrency: usize,
-    ) -> Self {
-        self.parquet_read_options.range_fetch_concurrency = range_fetch_concurrency;
         self
     }
 

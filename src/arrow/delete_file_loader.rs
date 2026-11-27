@@ -17,11 +17,11 @@
 
 use std::sync::Arc;
 
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::push_decoder::ParquetPushDecoderBuilder;
 
 use crate::Result;
 use crate::arrow::ArrowReader;
-use crate::arrow::reader::ParquetReadOptions;
+use crate::arrow::reader::{ParquetPushReader, ParquetReadOptions};
 use crate::arrow::record_batch_transformer::RecordBatchTransformerBuilder;
 use crate::arrow::scan_metrics::ScanMetrics;
 use crate::delete_vector::DeleteVector;
@@ -84,11 +84,10 @@ impl BasicDeleteFileLoader {
             key_metadata,
         )?;
 
-        let record_batch_reader = ParquetRecordBatchReaderBuilder::new_with_metadata(
+        let record_batch_reader = ParquetPushReader::try_new(
+            ParquetPushDecoderBuilder::new_with_metadata(arrow_metadata),
             parquet_file_reader,
-            arrow_metadata,
-        )
-        .build()?;
+        )?;
 
         let iterator = record_batch_reader.map(|batch| batch.map_err(|e| e.into()));
 

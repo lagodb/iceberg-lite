@@ -24,12 +24,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use arrow_schema::{DataType, Field, FieldRef};
-use parquet::arrow::arrow_reader::{
-    ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
-};
+use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
+use parquet::arrow::push_decoder::ParquetPushDecoderBuilder;
 use parquet::arrow::{PARQUET_FIELD_ID_META_KEY, RowNumber};
+use parquet::bloom_filter::Sbbf;
 use parquet::encryption::decrypt::FileDecryptionProperties;
-use parquet::file::metadata::{PageIndexPolicy, ParquetMetaDataReader};
+use parquet::file::metadata::{
+    PageIndexPolicy, ParquetMetaData, ParquetMetaDataReader,
+};
 
 use super::predicate_plan::FilePredicatePlan;
 use super::read_projection::ReadProjectionPlan;
@@ -38,8 +40,9 @@ use super::row_lineage::RowLineageResolution;
 use super::row_positions::RowPositionsSelection;
 use super::shared_task_reader::FileScanTaskReader;
 use super::{
-    ArrowFileReader, ArrowReader, ParquetReadOptions, SelectedRowsReadRequest,
-    add_fallback_field_ids_to_arrow_schema, apply_name_mapping_to_arrow_schema,
+    ArrowFileReader, ArrowReader, ParquetPushReader, ParquetReadOptions,
+    SelectedRowsReadRequest, add_fallback_field_ids_to_arrow_schema,
+    apply_name_mapping_to_arrow_schema,
 };
 use crate::arrow::caching_delete_file_loader::CachingDeleteFileLoader;
 use crate::arrow::delete_filter::is_equality_delete;
@@ -496,10 +499,7 @@ impl ArrowReader {
         )?;
 
         let mut record_batch_reader_builder =
-            ParquetRecordBatchReaderBuilder::new_with_metadata(
-                parquet_file_reader,
-                arrow_metadata,
-            );
+            ParquetPushDecoderBuilder::new_with_metadata(arrow_metadata);
 
         // Create projection mask based on field IDs
         // - If file has embedded IDs: field-ID-based projection.
@@ -751,7 +751,8 @@ impl ArrowReader {
                 };
                 let bloom_filtered = Self::filter_row_groups_by_bloom_filter(
                     predicate,
-                    &record_batch_reader_builder,
+                    record_batch_reader_builder.metadata(),
+                    &parquet_file_reader,
                     candidate_row_groups,
                     &field_id_map,
                 )?;
@@ -819,7 +820,10 @@ impl ArrowReader {
 
         // Build the batch stream and send all the RecordBatches that it generates
         // to the requester.
-        let record_batch_reader = record_batch_reader_builder.build()?;
+        let record_batch_reader = ParquetPushReader::try_new(
+            record_batch_reader_builder,
+            parquet_file_reader,
+        )?;
         let iterator = record_batch_reader.map(move |batch| match batch {
             Ok(batch) => {
                 // Process the record batch (type promotion, column reordering, virtual fields, etc.)
@@ -844,7 +848,8 @@ impl ArrowReader {
 
     fn filter_row_groups_by_bloom_filter(
         predicate: &BoundPredicate,
-        builder: &ParquetRecordBatchReaderBuilder<ArrowFileReader<Box<dyn FileRead>>>,
+        metadata: &ParquetMetaData,
+        parquet_file_reader: &ArrowFileReader,
         candidate_row_groups: &[usize],
         field_id_map: &HashMap<i32, usize>,
     ) -> Result<Vec<usize>> {
@@ -861,19 +866,14 @@ impl ArrowReader {
             let mut bloom_filters = HashMap::new();
             for &field_id in &field_ids {
                 let column_index = field_id_map[&field_id];
-                let column = builder
-                    .metadata()
-                    .row_group(row_group_index)
-                    .column(column_index);
+                let column = metadata.row_group(row_group_index).column(column_index);
                 if column.bloom_filter_offset().is_none() {
                     continue;
                 }
 
                 let physical_type = column.column_type();
                 let type_length = column.column_descr().type_length();
-                match builder
-                    .get_row_group_column_bloom_filter(row_group_index, column_index)
-                {
+                match Sbbf::read_from_column_chunk(column, parquet_file_reader) {
                     Ok(Some(filter)) => {
                         bloom_filters.insert(
                             field_id,
@@ -985,7 +985,7 @@ impl ArrowReader {
         parquet_read_options: ParquetReadOptions,
         scan_metrics: Option<ScanMetrics>,
         key_metadata: Option<&[u8]>,
-    ) -> Result<(ArrowFileReader<Box<dyn FileRead>>, ArrowReaderMetadata)> {
+    ) -> Result<(ArrowFileReader, ArrowReaderMetadata)> {
         let parquet_file = file_io.new_input(data_file_path)?;
         let opened_file = parquet_file.open_reader()?;
         let metadata = if file_size_in_bytes == 0 {
@@ -1002,7 +1002,8 @@ impl ArrowReader {
             )) as Box<dyn FileRead>,
             None => opened_file.reader,
         };
-        let parquet_file_reader = ArrowFileReader::new(metadata, reader);
+        let parquet_file_reader = ArrowFileReader::new(metadata, reader)
+            .with_parquet_read_options(parquet_read_options);
 
         let options = parquet_read_options
             .apply_to_options(Self::build_arrow_reader_options(key_metadata)?);
