@@ -226,15 +226,18 @@ impl ArrowReader {
         field_id_map: &HashMap<i32, usize>,
         snapshot_schema: &Schema,
     ) -> Result<Option<RowSelection>> {
-        let (Some(column_index), Some(offset_index)) = (
-            parquet_metadata.column_index(),
-            parquet_metadata.offset_index(),
-        ) else {
+        let Some(page_index) = parquet_metadata.page_index() else {
+            tracing::debug!("PageIndex was absent while reading this file");
             return Ok(None);
         };
-        if column_index.len() != parquet_metadata.num_row_groups()
-            || offset_index.len() != parquet_metadata.num_row_groups()
-        {
+
+        if !page_index.has_column_indexes() {
+            tracing::debug!("ColumnIndex was absent while reading this file");
+            return Ok(None);
+        }
+
+        if !page_index.has_offset_indexes() {
+            tracing::debug!("OffsetIndex was absent while reading this file");
             return Ok(None);
         }
 
@@ -247,14 +250,10 @@ impl ArrowReader {
 
         let mut selected_row_groups_idx = 0;
 
-        let page_index = column_index
-            .iter()
-            .enumerate()
-            .zip(offset_index)
-            .zip(parquet_metadata.row_groups());
-
         let mut results = Vec::new();
-        for (((idx, column_index), offset_index), row_group_metadata) in page_index {
+        for (idx, row_group_metadata) in
+            parquet_metadata.row_groups().iter().enumerate()
+        {
             if let Some(selected_row_groups) = selected_row_groups {
                 // skip row groups that aren't present in selected_row_groups
                 if idx == selected_row_groups[selected_row_groups_idx] {
@@ -266,8 +265,7 @@ impl ArrowReader {
 
             let selections_for_page = PageIndexEvaluator::eval(
                 predicate,
-                column_index,
-                offset_index,
+                &parquet_metadata.page_index_for_row_group(idx),
                 row_group_metadata,
                 field_id_map,
                 snapshot_schema,
@@ -1115,7 +1113,9 @@ mod tests {
             let opts = ReadOptionsBuilder::new().with_page_index().build();
             let rdr = SerializedFileReader::new_with_options(f, opts).unwrap();
             assert!(
-                rdr.metadata().column_index().is_some(),
+                rdr.metadata()
+                    .page_index()
+                    .is_some_and(|page_index| page_index.has_column_indexes()),
                 "fixture must carry a column index so the page-index path runs"
             );
         }
